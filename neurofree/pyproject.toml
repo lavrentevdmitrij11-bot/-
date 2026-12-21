@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "neurofree"
+version = "0.1.0"
+description = "Диагностика и обход блокировок нейросетей (ChatGPT, Claude, Gemini) в РФ: DPI-desync + послойный детектор"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+dependencies = []
+
+[project.scripts]
+neurofree = "neurofree.cli:main"
+
+[tool.setuptools]
+packages = ["neurofree", "neurofree.tools"]
