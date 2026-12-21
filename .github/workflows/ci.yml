@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Тесты (Python ${{ matrix.python-version }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # 3.9 ставится только на 22.04 — проверяем минимальную поддерживаемую версию
+          - python-version: "3.9"
+            os: ubuntu-22.04
+          - python-version: "3.11"
+            os: ubuntu-latest
+          - python-version: "3.13"
+            os: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Юнит- и e2e-тесты (без интернета, на макете ТСПУ)
+        run: python -m unittest discover -s neurofree/tests -t . -v
+
+      - name: CLI отвечает
+        run: |
+          python -m neurofree --version
+          python -m neurofree presets
+          python -m neurofree targets
+
+      - name: Сборка одного файла
+        run: python neurofree/scripts/build_pyz.py
+
+      - name: Smoke-тест pyz
+        run: |
+          python dist/neurofree.pyz --version
+          python dist/neurofree.pyz presets
+
+      - name: Демонстрация (доктор + probe + curl через прокси)
+        run: bash neurofree/scripts/demo.sh
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.python-version == '3.13'
+        with:
+          name: neurofree-pyz
+          path: dist/neurofree.pyz
