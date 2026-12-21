@@ -89,11 +89,18 @@ def _serve(s: Settings) -> int:
         return 2
 
     proxy = Proxy(s)
-    _banner(s, strategy)
     try:
-        asyncio.run(_run(proxy))
+        asyncio.run(_run(proxy, on_started=lambda: _banner(s, strategy)))
     except KeyboardInterrupt:
         pass
+    except OSError as exc:
+        print(bad(f"\nне удалось занять {s.listen}: {exc}"), file=sys.stderr)
+        print(dim("  порт занят? выберите другой: neurofree run --listen 127.0.0.1:8901"),
+              file=sys.stderr)
+        return 1
+    except RuntimeError as exc:
+        print(bad(f"\n{exc}"), file=sys.stderr)
+        return 2
     stats = proxy.stats
     print()
     print(bold("Итог:"))
@@ -176,8 +183,13 @@ def cmd_up(args) -> int:
     return _serve(s)
 
 
-async def _run(proxy: Proxy) -> None:
+async def _run(proxy: Proxy, on_started=None) -> None:
     await proxy.start()
+    if proxy.port:
+        host = proxy.s.listen.rsplit(":", 1)[0]
+        proxy.s.listen = f"{host}:{proxy.port}"
+    if on_started is not None:
+        on_started()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         try:

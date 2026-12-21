@@ -34,8 +34,12 @@ class Proxy:
     # -- lifecycle -------------------------------------------------------
     async def start(self) -> None:
         host, _, port = self.s.listen.rpartition(":")
+        try:
+            port_num = int(port or 8899)
+        except ValueError:
+            raise RuntimeError(f"не понимаю адрес {self.s.listen!r}: нужен вид 127.0.0.1:8899")
         self._server = await asyncio.start_server(
-            self.handle, host or "127.0.0.1", int(port or 8899), reuse_address=True
+            self.handle, host or "127.0.0.1", port_num, reuse_address=True
         )
         self.port = self._server.sockets[0].getsockname()[1]
         self.stats["started"] = time.time()
