@@ -11,13 +11,16 @@ import sys
 
 from . import __version__
 from .aihosts import GROUPS, default_hosts
-from .config import Settings, override_host
+from .config import Settings, config_path, override_host
 from .netio import Chain, LayerResult, payload_probe
-from .probe import pick_best, presets_for, probe, rank
+from .probe import pick_best, presets_for, probe, probe_many, rank
 from .proxy import Proxy, log
 from .strategies import DEFAULT_STRATEGY, PRESETS, PRESET_ORDER, parse_strategy
 
 DEFAULT_TARGETS = ["chatgpt.com", "claude.ai", "gemini.google.com"]
+
+# «Быстрый» набор: техники, которые чаще всего работают в РФ, в порядке вероятности.
+FAST_PRESETS = ["direct", "sni1", "sni2", "sni-mid", "sni1+2", "cap1200+sni1", "sni1+delay"]
 
 _TTY = sys.stdout.isatty() and os.environ.get("NO_COLOR") is None
 
@@ -44,33 +47,26 @@ def bold(t):
 
 # ---------------------------------------------------------------- run ----
 
-def cmd_run(args) -> int:
-    s = Settings.load(args.config) if not args.ignore_config else Settings()
-    if args.listen:
-        s.listen = args.listen
-    if args.strategy:
-        s.strategy = args.strategy
-    if args.all:
+def _apply_args(s: Settings, args, ignore_config: bool = True) -> Settings:
+    for attr, field_name in (("listen", "listen"), ("strategy", "strategy"),
+                             ("chain", "chain"), ("connect_override", "connect_override")):
+        val = getattr(args, attr, None)
+        if val:
+            setattr(s, field_name, val)
+    if getattr(args, "all", False):
         s.match_all = True
-    if args.chain:
-        s.chain = args.chain
-    if args.connect_override:
-        s.connect_override = args.connect_override
-    if args.hosts:
-        s.hosts = list(args.hosts)
-    s.verbose = s.verbose or args.verbose
+    hosts = getattr(args, "hosts", None)
+    if hosts:
+        s.hosts = list(hosts)
+    s.verbose = s.verbose or getattr(args, "verbose", False)
+    return s
 
-    try:
-        strategy = parse_strategy(s.strategy)
-    except ValueError as exc:
-        print(bad(f"стратегия {s.strategy!r}: {exc}"), file=sys.stderr)
-        return 2
 
-    proxy = Proxy(s)
-    host, _, port = s.listen.rpartition(":")
+def _banner(s: Settings, strategy) -> None:
     print(bold(f"neurofree {__version__}"))
     print(f"  слушаю        {s.listen}  (HTTP CONNECT + SOCKS5)")
-    print(f"  стратегия     {strategy.name}" + ("" if strategy.active else dim("  [выключена: просто туннель]")))
+    print(f"  стратегия     {strategy.name}"
+          + ("" if strategy.active else dim("  [выключена: просто туннель]")))
     print(f"  целей         {'ВСЁ (--all)' if s.match_all else f'{len(s.hosts)} доменов ИИ'}")
     if s.chain:
         print(f"  цепочка       {s.chain}")
@@ -78,11 +74,22 @@ def cmd_run(args) -> int:
         print(f"  апстрим       {s.connect_override} (override)")
     print()
     print(dim("  Браузер/система: прокси HTTP и HTTPS = " + s.listen))
-    print(dim("  Telegram/приложения: SOCKS5 " + s.listen))
+    print(dim("  Приложения/Telegram: SOCKS5 " + s.listen))
     print(dim("  Проверка: curl -x http://" + s.listen + " https://chatgpt.com/ -I"))
-    print(dim("  Автоподбор стратегии: neurofree probe --save"))
+    print(dim("  Ctrl+C — остановить"))
     print()
 
+
+def _serve(s: Settings) -> int:
+    try:
+        strategy = parse_strategy(s.strategy)
+    except ValueError as exc:
+        print(bad(f"стратегия {s.strategy!r}: {exc}"), file=sys.stderr)
+        print(dim("  список стратегий: neurofree presets"), file=sys.stderr)
+        return 2
+
+    proxy = Proxy(s)
+    _banner(s, strategy)
     try:
         asyncio.run(_run(proxy))
     except KeyboardInterrupt:
@@ -90,11 +97,83 @@ def cmd_run(args) -> int:
     stats = proxy.stats
     print()
     print(bold("Итог:"))
-    print(f"  соединений        {stats.get('desync', 0) + stats.get('passthrough', 0)}")
+    total = stats.get("desync", 0) + stats.get("passthrough", 0)
+    print(f"  соединений        {total}")
     print(f"  с desync          {stats.get('desync', 0)} (сегментов: {stats.get('segments', 0)})")
     print(f"  напрямую          {stats.get('passthrough', 0)}")
-    print(f"  ошибок апстрима    {stats.get('upstream_fail', 0)}")
+    print(f"  ошибок апстрима   {stats.get('upstream_fail', 0)}")
     return 0
+
+
+def cmd_run(args) -> int:
+    s = Settings() if args.ignore_config else Settings.load(args.config)
+    return _serve(_apply_args(s, args))
+
+
+# ------------------------------------------------------------------ up ----
+
+def cmd_up(args) -> int:
+    """Одна команда: диагностика → подбор стратегии → запуск прокси."""
+    s = Settings.load(args.config)
+    s = _apply_args(s, args)
+    chain = Chain.parse(s.chain)
+    override = override_host(s.connect_override)
+    hosts = args.host or DEFAULT_TARGETS
+
+    print(bold(f"neurofree up {__version__}") + dim(" — диагностика, подбор и запуск"))
+    print()
+
+    # 1. Диагноз
+    print(bold("1/3 · что с доступом"))
+    layers = {}
+    for host in hosts:
+        res = asyncio.run(payload_probe(
+            host, port=args.port, strategy=PRESETS["direct"], chain=chain,
+            insecure=args.insecure, timeout=args.timeout, connect_override=override))
+        layers[host] = res
+        mark = ok("ok") if res.ok else bad(res.layer)
+        print(f"  {host:<22} {mark:<22}{dim(res.layer_ru)}")
+
+    blocked = [h for h, r in layers.items() if not r.ok]
+    if not blocked:
+        print(dim("\n  доступ уже есть — обход не требуется."))
+
+    # 2. Подбор
+    winner = s.strategy
+    if args.no_probe or not blocked:
+        print(dim("\n2/3 · подбор пропущен"))
+    else:
+        print(bold("\n2/3 · подбираю стратегию") + dim("  (быстрый набор)"))
+        strategies = presets_for(FAST_PRESETS if args.fast else None)
+        scores_all = asyncio.run(probe_many(
+            blocked, port=args.port, strategies=strategies, attempts=args.attempts,
+            chain=chain, insecure=args.insecure, timeout=args.timeout,
+            connect_override=override))
+        votes = {}
+        for host, scores in scores_all.items():
+            best = pick_best(scores)
+            print(f"  {host:<22} {ok(best) if best else bad('ничего не подошло')}")
+            for name, sc in scores.items():
+                if sc.ok:
+                    votes[name] = votes.get(name, 0) + sc.ok
+        if votes:
+            winner = max(votes.items(), key=lambda kv: (kv[1], -len(kv[0])))[0]
+            s.strategy = winner
+            path = s.save(args.config)
+            print(ok(f"  выбрал {winner!r}") + dim(f" → {path}"))
+        else:
+            print(bad("  ни одна техника не помогла."))
+            _probe_failed_help()
+
+    if args.no_start:
+        print(bold("\n3/3 · запуск пропущен") + dim("  (--no-start)"))
+        print(dim(f"  дальше: neurofree run --strategy {s.strategy}"))
+        return 0
+
+    # 3. Запуск
+    print(bold("\n3/3 · запускаю прокси"))
+    print()
+    return _serve(s)
 
 
 async def _run(proxy: Proxy) -> None:
@@ -115,54 +194,66 @@ async def _run(proxy: Proxy) -> None:
 
 # -------------------------------------------------------------- probe ----
 
+def _probe_failed_help() -> None:
+    print(dim("  что можно сделать:"))
+    print(dim("   • проверить слой: neurofree doctor — если geo/throttle_16k/freeze,"))
+    print(dim("     локальный desync не поможет и нужен зарубежный выход --chain socks5://…"))
+    print(dim("   • если DPI stateful — тоже только туннель"))
+    print(dim("   • прогнать полный набор без --fast и с таймаутом побольше: --timeout 10"))
+
+
 def cmd_probe(args) -> int:
     hosts = args.host or DEFAULT_TARGETS
-    strategies = presets_for(args.strategy)
+    if args.fast:
+        strategies = presets_for(FAST_PRESETS)
+    else:
+        strategies = presets_for(args.strategy)
     chain = Chain.parse(args.chain)
     override = override_host(args.connect_override)
 
-    scores_all = {}
+    print(dim(f"проверяю {len(hosts)} хост(ов) × {len(strategies)} стратегий, "
+              f"попыток {args.attempts}, таймаут {args.timeout:g} с…"))
+    scores_all = asyncio.run(probe_many(
+        hosts, port=args.port, strategies=strategies, attempts=args.attempts,
+        chain=chain, insecure=args.insecure, timeout=args.timeout,
+        connect_override=override,
+    ))
+
+    serializable = {}
     for host in hosts:
-        print(bold(f"\n== {host}:{args.port}") + dim(f"  (попыток на стратегию: {args.attempts})"))
-        scores = asyncio.run(probe(
-            host, port=args.port, strategies=strategies, attempts=args.attempts,
-            chain=chain, insecure=args.insecure, timeout=args.timeout,
-            connect_override=override,
-        ))
-        ordered = rank(scores)
-        for s in ordered:
-            if s.ok == 0:
+        scores = scores_all.get(host, {})
+        print(bold(f"\n== {host}:{args.port}"))
+        for sc in rank(scores):
+            if sc.ok == 0:
                 mark = bad(" ✗ ")
-            elif s.rate >= 0.99:
+            elif sc.rate >= 0.99:
                 mark = ok(" ✓ ")
             else:
                 mark = c(" ~ ", "33")
-            print(f"{mark}{s.name:<15} {s.summary()}")
-        best = pick_best(scores)
-        print(dim(f"  лучшая: {best or '—'}"))
-        scores_all[host] = {k: {"ok": v.ok, "total": v.total,
-                                "median_ms": round(v.median_ms, 1),
-                                "errors": dict(v.errors)} for k, v in scores.items()}
+            print(f"{mark}{sc.name:<15} {sc.summary()}")
+        print(dim(f"  лучшая: {pick_best(scores) or '—'}"))
+        serializable[host] = {k: {"ok": v.ok, "total": v.total,
+                                  "median_ms": round(v.median_ms, 1),
+                                  "errors": dict(v.errors)} for k, v in scores.items()}
 
     if args.json:
-        print(json.dumps(scores_all, ensure_ascii=False, indent=2))
+        print(json.dumps(serializable, ensure_ascii=False, indent=2))
 
     if args.save:
-        # сохраняем стратегию, которая чаще всех оказывалась лучшей
         votes = {}
-        for host, scores in scores_all.items():
+        for scores in serializable.values():
             for name, d in scores.items():
                 if d["ok"]:
-                    votes.setdefault(name, 0)
-                    votes[name] += d["ok"]
+                    votes[name] = votes.get(name, 0) + d["ok"]
         if not votes:
             print(bad("\nни одна стратегия не сработала — сохранять нечего"), file=sys.stderr)
+            _probe_failed_help()
             return 1
         winner = max(votes.items(), key=lambda kv: (kv[1], -len(kv[0])))[0]
-        s = Settings.load(args.config)
-        s.strategy = winner
-        p = s.save(args.config)
-        print(ok(f"\nсохранил стратегию {winner!r} в {p}"))
+        st = Settings.load(args.config)
+        st.strategy = winner
+        path = st.save(args.config)
+        print(ok(f"\nсохранил стратегию {winner!r} в {path}"))
     return 0
 
 
@@ -321,18 +412,36 @@ def build_parser() -> argparse.ArgumentParser:
     common(pr)
     pr.add_argument("--host", action="append", help="цель (можно несколько); по умолчанию chatgpt/claude/gemini")
     pr.add_argument("--port", type=int, default=443)
-    pr.add_argument("--attempts", type=int, default=3)
-    pr.add_argument("--timeout", type=float, default=8.0)
+    pr.add_argument("--attempts", type=int, default=2)
+    pr.add_argument("--timeout", type=float, default=6.0)
+    pr.add_argument("--fast", action="store_true",
+                    help="только самые вероятные стратегии (быстрее)")
     pr.add_argument("--strategy", action="append", help="ограничить набор стратегий (имя или спека)")
     pr.add_argument("--save", action="store_true", help="сохранить победившую стратегию в конфиг")
     pr.add_argument("--json", action="store_true", help="вывести результаты в JSON")
     pr.set_defaults(func=cmd_probe)
 
+    u = sub.add_parser("up", help="одна команда: диагностика → подбор стратегии → запуск")
+    common(u)
+    u.add_argument("--listen", help="адрес:порт (по умолчанию 127.0.0.1:8899)")
+    u.add_argument("--strategy", help="не подбирать, а взять указанную стратегию")
+    u.add_argument("--all", action="store_true", help="десинхронизировать весь трафик")
+    u.add_argument("--hosts", nargs="+", help="свой список доменов")
+    u.add_argument("--host", action="append", help="что проверять (по умолчанию chatgpt/claude/gemini)")
+    u.add_argument("--port", type=int, default=443)
+    u.add_argument("--attempts", type=int, default=2)
+    u.add_argument("--timeout", type=float, default=6.0)
+    u.add_argument("--fast", action="store_true", help="подбирать только вероятные стратегии")
+    u.add_argument("--no-probe", action="store_true", help="не подбирать, взять стратегию из конфига")
+    u.add_argument("--no-start", action="store_true", help="только диагностика и подбор")
+    u.add_argument("--verbose", "-v", action="store_true")
+    u.set_defaults(func=cmd_up)
+
     d = sub.add_parser("doctor", help="диагностика: блокирует ли DPI и помогает ли обход")
     common(d)
     d.add_argument("--host", action="append")
     d.add_argument("--port", type=int, default=443)
-    d.add_argument("--attempts", type=int, default=2)
+    d.add_argument("--attempts", type=int, default=1)
     d.add_argument("--timeout", type=float, default=8.0)
     d.add_argument("--strategy")
     d.set_defaults(func=cmd_doctor)

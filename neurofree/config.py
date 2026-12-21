@@ -39,8 +39,8 @@ class Settings:
         return json.dumps(asdict(self), indent=2, ensure_ascii=False)
 
     @classmethod
-    def load(cls, path: Optional[Path] = None) -> "Settings":
-        p = path or config_path()
+    def load(cls, path: Optional[Path | str] = None) -> "Settings":
+        p = Path(path) if path else config_path()
         if not p.exists():
             return cls()
         try:
@@ -51,8 +51,8 @@ class Settings:
         known = {f for f in cls.__dataclass_fields__}  # type: ignore[attr-defined]
         return cls(**{k: v for k, v in data.items() if k in known})
 
-    def save(self, path: Optional[Path] = None) -> Path:
-        p = path or config_path()
+    def save(self, path: Optional[Path | str] = None) -> Path:
+        p = Path(path) if path else config_path()
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(self.to_json() + "\n", encoding="utf-8")
         return p

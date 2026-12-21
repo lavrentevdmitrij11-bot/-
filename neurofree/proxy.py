@@ -29,6 +29,7 @@ class Proxy:
         self.stats: Counter = Counter()
         self._server: Optional[asyncio.AbstractServer] = None
         self.port: int = 0
+        self._hint_shown = False
 
     # -- lifecycle -------------------------------------------------------
     async def start(self) -> None:
@@ -43,6 +44,14 @@ class Proxy:
         assert self._server is not None
         async with self._server:
             await self._server.serve_forever()
+
+    def _maybe_hint(self) -> None:
+        if self._hint_shown or self.stats.get("upstream_fail", 0) < 3:
+            return
+        self._hint_shown = True
+        log("3 соединения не установились. Запустите `neurofree doctor`: если слой "
+            "geo / throttle_16k / freeze — локальный desync не поможет, нужен "
+            "зарубежный выход: --chain socks5://host:port")
 
     def close(self) -> None:
         if self._server is not None:
@@ -151,6 +160,7 @@ class Proxy:
                 self.stats["upstream_fail"] += 1
                 if self.s.verbose:
                     log(f"не смог подключиться к {host}:{port}: {exc}")
+                self._maybe_hint()
                 self._reply(writer, b"HTTP/1.1 502 Bad Gateway\r\n\r\n")
                 return
             self._reply(writer, b"HTTP/1.1 200 Connection established\r\n\r\n")
@@ -168,6 +178,7 @@ class Proxy:
             ureader, uwriter = await self._open_upstream(host, port)
         except Exception:
             self.stats["upstream_fail"] += 1
+            self._maybe_hint()
             self._reply(writer, b"HTTP/1.1 502 Bad Gateway\r\n\r\n")
             return
         payload = head + b"\r\n\r\n" + rest
@@ -205,6 +216,7 @@ class Proxy:
             ureader, uwriter = await self._open_upstream(host, port)
         except Exception:
             self.stats["upstream_fail"] += 1
+            self._maybe_hint()
             writer.write(b"\x05\x05\x00\x01" + b"\x00" * 6)
             await writer.drain()
             return

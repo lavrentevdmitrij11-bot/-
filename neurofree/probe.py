@@ -87,6 +87,30 @@ async def probe(
     return scores
 
 
+async def probe_many(
+    hosts: Sequence[str],
+    port: int = 443,
+    strategies: Optional[Sequence[Strategy]] = None,
+    attempts: int = 2,
+    chain=None,
+    insecure: bool = False,
+    timeout: float = 6.0,
+    connect_override: Optional[Tuple[str, int]] = None,
+    concurrency: int = 5,
+) -> Dict[str, Dict[str, StrategyScore]]:
+    """Прогнать несколько хостов параллельно (а не по очереди)."""
+
+    async def one(host: str):
+        return host, await probe(
+            host, port=port, strategies=strategies, attempts=attempts, chain=chain,
+            insecure=insecure, timeout=timeout, connect_override=connect_override,
+            concurrency=concurrency,
+        )
+
+    results = await asyncio.gather(*(one(h) for h in hosts))
+    return dict(results)
+
+
 def rank(scores: Dict[str, StrategyScore]) -> List[StrategyScore]:
     """Лучшие сверху: сначала по доле успеха, потом по медиане (меньше = лучше)."""
     ordered = sorted(

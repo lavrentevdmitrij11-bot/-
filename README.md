@@ -1,18 +1,25 @@
-# -
+# neurofree
 
-## Проект: neurofree
-
-`neurofree/` — инструмент для доступа к нейросетям из сетей с фильтрацией: локальный
-mixed-прокси (HTTP CONNECT + SOCKS5) с DPI-desync первого пакета, послойная диагностика
-блокировки и автоподбор стратегии под провайдера. Python 3.9+, без зависимостей.
+Инструмент для доступа к нейросетям (ChatGPT, Claude, Gemini и др.) из сетей с фильтрацией:
+локальный прокси с DPI-desync, **послойная диагностика блокировки** и автоподбор стратегии
+под вашего провайдера. Python 3.9+, без зависимостей.
 
 ```bash
-python3 -m neurofree doctor        # какой слой блокировки у вас
-python3 -m neurofree probe --save  # подобрать и сохранить стратегию
-python3 -m neurofree run           # прокси 127.0.0.1:8899
+python3 -m neurofree up      # диагностика → подбор стратегии → запуск прокси
 ```
 
-Подробности: [`neurofree/README.md`](neurofree/README.md)
+Дальше прокси `127.0.0.1:8899` в браузере или системе. Подробности —
+[`neurofree/README.md`](neurofree/README.md).
+
+Ещё способы запуска:
+
+```bash
+./neurofree/neurofree.sh up      # launcher (Linux/macOS); в Windows — neurofree\neurofree.cmd up
+make pyz && python3 dist/neurofree.pyz up   # один файл, без установки
+pip install -e . && neurofree up            # как обычная команда
+make test                        # 23 теста на макете ТСПУ, без интернета
+make demo                        # живая демонстрация
+```
 
 ## Документы
 
