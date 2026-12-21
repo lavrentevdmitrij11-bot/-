@@ -4,12 +4,34 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "neurofree"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Диагностика и обход блокировок нейросетей (ChatGPT, Claude, Gemini) в РФ: DPI-desync + послойный детектор"
 readme = "neurofree/README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }
 dependencies = []
+authors = [{ name = "neurofree contributors" }]
+keywords = [
+    "censorship-circumvention", "dpi", "sni", "proxy", "deep-packet-inspection",
+    "russia", "chatgpt", "network-diagnostics", "privacy",
+]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Console",
+    "Intended Audience :: End Users/Desktop",
+    "Intended Audience :: System Administrators",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Internet :: Proxy Servers",
+    "Topic :: Security",
+    "Topic :: System :: Networking",
+]
 
 [project.scripts]
 neurofree = "neurofree.cli:main"
@@ -19,3 +41,9 @@ packages = ["neurofree", "neurofree.tools"]
 
 [project.urls]
 Homepage = "https://github.com/lavrentevdmitrij11-bot/-"
+Repository = "https://github.com/lavrentevdmitrij11-bot/-"
+Issues = "https://github.com/lavrentevdmitrij11-bot/-/issues"
+Changelog = "https://github.com/lavrentevdmitrij11-bot/-/blob/main/CHANGELOG.md"
+
+[tool.setuptools.dynamic]
+version = { attr = "neurofree.__version__" }

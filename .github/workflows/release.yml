@@ -1,0 +1,50 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Тег для релиза (например v1.0.0)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Сборка и публикация
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Тесты перед релизом
+        run: python -m unittest discover -s neurofree/tests -t . -v
+
+      - name: Сборка одного файла
+        run: python neurofree/scripts/build_pyz.py
+
+      - name: Smoke-тест артефакта
+        run: |
+          python dist/neurofree.pyz --version
+          python dist/neurofree.pyz presets | head -3
+
+      - name: Заметки к релизу из CHANGELOG
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: python neurofree/scripts/release_notes.py "${TAG#v}" > RELEASE_NOTES.md
+
+      - name: GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          gh release create "$TAG" dist/neurofree.pyz \
+            --title "neurofree $TAG" \
+            --notes-file RELEASE_NOTES.md \
+            --target "${GITHUB_SHA}"

@@ -1,5 +1,10 @@
 # neurofree
 
+[![CI](https://github.com/lavrentevdmitrij11-bot/-/actions/workflows/ci.yml/badge.svg)](https://github.com/lavrentevdmitrij11-bot/-/actions/workflows/ci.yml)
+![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue)
+![License MIT](https://img.shields.io/badge/license-MIT-green)
+![Зависимостей: 0](https://img.shields.io/badge/dependencies-0-brightgreen)
+
 Локальный инструмент для доступа к нейросетям (ChatGPT, Claude, Gemini, Copilot, Grok, DeepSeek…)
 из сетей, где доступ ограничен. Работает в двух ролях:
 

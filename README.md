@@ -1,5 +1,9 @@
 # neurofree
 
+[![CI](https://github.com/lavrentevdmitrij11-bot/-/actions/workflows/ci.yml/badge.svg)](https://github.com/lavrentevdmitrij11-bot/-/actions/workflows/ci.yml)
+![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue)
+![License MIT](https://img.shields.io/badge/license-MIT-green)
+
 Инструмент для доступа к нейросетям (ChatGPT, Claude, Gemini и др.) из сетей с фильтрацией:
 локальный прокси с DPI-desync, **послойная диагностика блокировки** и автоподбор стратегии
 под вашего провайдера. Python 3.9+, без зависимостей.
@@ -20,6 +24,17 @@ pip install -e . && neurofree up            # как обычная команд
 make test                        # 23 теста на макете ТСПУ, без интернета
 make demo                        # живая демонстрация
 ```
+
+## Релиз
+
+Версия — в `CHANGELOG.md`, сборка одного файла: `make pyz`. Публикация:
+
+```bash
+git tag -a v1.0.0 -m "neurofree 1.0.0" && git push origin v1.0.0
+```
+
+По тегу workflow `Release` прогоняет тесты, собирает `neurofree.pyz` и создаёт GitHub Release
+с заметками из `CHANGELOG.md`.
 
 ## Документы
 
